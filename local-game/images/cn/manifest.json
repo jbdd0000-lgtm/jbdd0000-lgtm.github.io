@@ -1,0 +1,32 @@
+{
+ "cdn": "https://cdn.shinobi.asia/img/",
+ "count": 3,
+ "files": [
+  {
+   "crc": 2585558525,
+   "grew": 0,
+   "layer": "files/999/bundle",
+   "name": "2585558525.assetbundle",
+   "sha256": "a860d8559d8ad188b54f235e7b1656fd39671712ea35dd9d054ba41edab11911",
+   "size": 176034
+  },
+  {
+   "crc": 2634697001,
+   "grew": 0,
+   "layer": "assets/bundle",
+   "name": "2634697001.assetbundle",
+   "sha256": "801152d784ee8f95a669bbe8d310fa5fd87424dc1ec6d571257c6ac25cfc4878",
+   "size": 141409
+  },
+  {
+   "crc": 783690024,
+   "grew": 0,
+   "layer": "assets/bundle",
+   "name": "783690024.assetbundle",
+   "sha256": "f7fadde84f8a42bfc4455540e4eef5021c38f861de46d4a091b6ca98bc2e0f1b",
+   "size": 266918
+  }
+ ],
+ "pack": "cn",
+ "total_size": 584361
+}
