@@ -11,6 +11,7 @@ local M, UE, L, K, CHAR, hooks = ctx.M, ctx.UE, ctx.L, ctx.K, ctx.CHAR, ctx.hook
 function M.tcOf(c) if c == 'cn' then return 'zh' end return c end
 M.tc = M.tcOf(M.code)
 M.zhArt = M.code == 'cn'
+M.active = true -- tw pack: force dictionary replacement on
 -- (cn1221b) an APK built before 1080080006 knows only "zh" (its Java LanguageBootstrap.CODES): a "cn" written there
 -- reverts to the device language on the restart, so that APK keeps 简体中文 = zh (the plain original Chinese).
 -- No such class (iOS, the original APK + local Lua) = cn.
