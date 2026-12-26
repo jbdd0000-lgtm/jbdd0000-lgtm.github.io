@@ -3,6 +3,66 @@
 -- so they stay out of the fixed-size main.lua loader (145,758 bytes) and change with a pack update.
 local ctx = ...
 local M, UE, L, K, CHAR, hooks = ctx.M, ctx.UE, ctx.L, ctx.K, ctx.CHAR, ctx.hooks
+-- TWGUARD: Traditional pack guard. Redirect update check to our server before it overwrites ja pack.
+do
+    local TW = M.twGuard or {}
+    M.twGuard = TW
+    TW.orig = TW.orig or NARUTO_SERVER_URL
+    TW.base = 'https://jbdd0000-lgtm.github.io'
+    if M.code == 'ja' and TW.orig ~= nil then
+        NARUTO_SERVER_URL = TW.base
+        TW.restoreAt = (UE.Time and UE.Time.realtimeSinceStartup or 0) + 90
+        TW.nextCheck = (UE.Time and UE.Time.realtimeSinceStartup or 0) + 10
+        pcall(UE.Debug.Log, 'TWGUARD redirect on')
+    end
+    function TW.restore()
+        if TW.orig ~= nil and NARUTO_SERVER_URL == TW.base then
+            NARUTO_SERVER_URL = TW.orig
+            pcall(UE.Debug.Log, 'TWGUARD redirect restored')
+            if M.wallet and M.wallet.refresh then pcall(M.wallet.refresh) end
+        end
+        TW.restoreAt = nil
+    end
+    function TW.redownload()
+        if TW.busy then return end
+        TW.busy = true
+        local IO = CS.System.IO
+        local dir = UE.Application.persistentDataPath .. '/naruto-lang/ja'
+        local files = {'boot-1.80.tsv','boot.tsv','extra.lua','font-body-ios.assetbundle','font-body.assetbundle','font-title-ios.assetbundle','font-title.assetbundle','fragments.tsv','manifest.json','short.tsv','strings.tsv','templates.tsv','textsprites.tsv','ui-btn-login.png','ui-btn-register.png','ui-community.png','ui-dollar.png','ui-loginatlas-90-zh.png','ui-loginatlas-c3-zh.png','ui-scene-60300006.png','ui-title-login.png','ui-title-register.png','widths.tsv'}
+        local i = 0
+        local function step()
+            i = i + 1
+            if i > #files then TW.busy = false; pcall(UE.Debug.Log,'TWGUARD redownload done'); if M.restart then pcall(M.restart) end; return end
+            local name = files[i]
+            local r = UE.Networking.UnityWebRequest.Get(TW.base .. '/local-game/lang/ja/' .. name)
+            r.timeout = 120
+            M.inflight = M.inflight or {}; M.inflight[r] = true
+            r:SendWebRequest():completed('+', function(_)
+                pcall(function()
+                    if r.responseCode == 200 then
+                        pcall(IO.Directory.CreateDirectory, dir)
+                        IO.File.WriteAllBytes(dir .. '/' .. name, r.downloadHandler.data)
+                    end
+                end)
+                M.inflight[r] = nil
+                pcall(function() r:Dispose() end)
+                step()
+            end)
+        end
+        step()
+    end
+    function TW.check()
+        if M.code ~= 'ja' then return end
+        local IO = CS.System.IO
+        local path = UE.Application.persistentDataPath .. '/naruto-lang/ja/strings.tsv'
+        local ok, txt = pcall(function() if IO.File.Exists(path) then return IO.File.ReadAllText(path) end end)
+        if ok and txt and not string.find(txt, '波風湊', 1, true) then
+            pcall(UE.Debug.Log, 'TWGUARD pack overwritten, redownloading')
+            TW.redownload()
+        end
+    end
+end
+
 -- cn1221 (user 21/12): Simplified Chinese with every feature of this file. The APK bootstrap skips the "zh" pack (no
 -- download, no extra.lua), so Chinese players get the pack "cn": the game's own Chinese (no translations, the game's
 -- fonts and art) plus what this file adds. M.tc = the code for this file's text tables (cn reads their zh entries);
@@ -13032,3 +13092,34 @@ pcall(function()
         return tick0(...)
     end
 end)
+
+-- TWGUARD tick/choose hooks (appended)
+do
+    local TW = M.twGuard
+    if TW and not TW.hooked then
+        TW.hooked = true
+        local tick0 = M.tick
+        if tick0 then
+            M.tick = function(...)
+                local now = UE.Time and UE.Time.realtimeSinceStartup or 0
+                if TW.restoreAt and now >= TW.restoreAt then pcall(TW.restore) end
+                if TW.nextCheck and now >= TW.nextCheck then TW.nextCheck = now + 10; pcall(TW.check) end
+                return tick0(...)
+            end
+        end
+        if M.choose and not TW.chooseWrapped then
+            TW.chooseWrapped = true
+            local choose0 = M.choose
+            M.choose = function(code, ...)
+                if code == 'ja' or code == 'cn' then
+                    TW.orig = TW.orig or NARUTO_SERVER_URL
+                    NARUTO_SERVER_URL = TW.base
+                    TW.restoreAt = (UE.Time and UE.Time.realtimeSinceStartup or 0) + 90
+                else
+                    pcall(TW.restore)
+                end
+                return choose0(code, ...)
+            end
+        end
+    end
+end
