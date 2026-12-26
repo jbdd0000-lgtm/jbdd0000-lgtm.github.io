@@ -13,6 +13,7 @@ do
         NARUTO_SERVER_URL = TW.base
         TW.restoreAt = (UE.Time and UE.Time.realtimeSinceStartup or 0) + 90
         TW.nextCheck = (UE.Time and UE.Time.realtimeSinceStartup or 0) + 10
+        TW.abortUntil = (UE.Time and UE.Time.realtimeSinceStartup or 0) + 180
         pcall(UE.Debug.Log, 'TWGUARD redirect on')
     end
     function TW.restore()
@@ -23,16 +24,37 @@ do
         end
         TW.restoreAt = nil
     end
+    function TW.abortLang()
+        local n = 0
+        for r in pairs(M.inflight or {}) do
+            pcall(function()
+                local u = tostring(r.url)
+                if string.find(u, '/local-game/lang/', 1, true) and not string.find(u, 'jbdd0000-lgtm.github.io', 1, true) then
+                    r:Abort(); n = n + 1
+                end
+            end)
+        end
+        if n > 0 then pcall(UE.Debug.Log, 'TWGUARD aborted lang requests ' .. n) end
+        return n
+    end
+    TW.abortLang()
     function TW.redownload()
         if TW.busy then return end
         TW.busy = true
         local IO = CS.System.IO
-        local dir = UE.Application.persistentDataPath .. '/naruto-lang/ja'
+        local dir = (M.dir or (UE.Application.persistentDataPath .. '/naruto-lang')) .. '/ja'
         local files = {'boot-1.80.tsv','boot.tsv','extra.lua','font-body-ios.assetbundle','font-body.assetbundle','font-title-ios.assetbundle','font-title.assetbundle','fragments.tsv','manifest.json','short.tsv','strings.tsv','templates.tsv','textsprites.tsv','ui-btn-login.png','ui-btn-register.png','ui-community.png','ui-dollar.png','ui-loginatlas-90-zh.png','ui-loginatlas-c3-zh.png','ui-scene-60300006.png','ui-title-login.png','ui-title-register.png','widths.tsv'}
         local i = 0
         local function step()
             i = i + 1
-            if i > #files then TW.busy = false; pcall(UE.Debug.Log,'TWGUARD redownload done'); if M.restart then pcall(M.restart) end; return end
+            if i > #files then TW.busy = false; pcall(UE.Debug.Log,'TWGUARD redownload done')
+                local reloaded = false
+                if M.load then reloaded = pcall(M.load, M.code) or pcall(M.load) end
+                if not reloaded then
+                    local flag = UE.Application.persistentDataPath .. '/naruto-twguard-restarted.txt'
+                    if not IO.File.Exists(flag) then pcall(IO.File.WriteAllText, flag, '1'); if M.restart then pcall(M.restart) end end
+                end
+                return end
             local name = files[i]
             local r = UE.Networking.UnityWebRequest.Get(TW.base .. '/local-game/lang/ja/' .. name)
             r.timeout = 120
@@ -54,9 +76,11 @@ do
     function TW.check()
         if M.code ~= 'ja' then return end
         local IO = CS.System.IO
-        local path = UE.Application.persistentDataPath .. '/naruto-lang/ja/strings.tsv'
+        local path = (M.dir or (UE.Application.persistentDataPath .. '/naruto-lang')) .. '/ja/strings.tsv'
         local ok, txt = pcall(function() if IO.File.Exists(path) then return IO.File.ReadAllText(path) end end)
-        if ok and txt and not string.find(txt, '波風湊', 1, true) then
+        if ok and txt and string.find(txt, '波風湊', 1, true) then
+            pcall(IO.File.Delete, UE.Application.persistentDataPath .. '/naruto-twguard-restarted.txt')
+        elseif ok and txt then
             pcall(UE.Debug.Log, 'TWGUARD pack overwritten, redownloading')
             TW.redownload()
         end
@@ -13098,14 +13122,16 @@ do
     local TW = M.twGuard
     if TW and not TW.hooked then
         TW.hooked = true
-        local tick0 = M.tick
-        if tick0 then
-            M.tick = function(...)
+        local baseTick = M.tick0 or M.tick
+        if baseTick then
+            local wrapped = function(...)
                 local now = UE.Time and UE.Time.realtimeSinceStartup or 0
+                if now < (TW.abortUntil or 0) then pcall(TW.abortLang) end
                 if TW.restoreAt and now >= TW.restoreAt then pcall(TW.restore) end
                 if TW.nextCheck and now >= TW.nextCheck then TW.nextCheck = now + 10; pcall(TW.check) end
-                return tick0(...)
+                return baseTick(...)
             end
+            if M.tick0 then M.tick0 = wrapped else M.tick = wrapped end
         end
         if M.choose and not TW.chooseWrapped then
             TW.chooseWrapped = true
