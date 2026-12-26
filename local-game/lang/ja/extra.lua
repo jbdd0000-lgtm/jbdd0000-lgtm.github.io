@@ -11,7 +11,6 @@ local M, UE, L, K, CHAR, hooks = ctx.M, ctx.UE, ctx.L, ctx.K, ctx.CHAR, ctx.hook
 function M.tcOf(c) if c == 'cn' then return 'zh' end return c end
 M.tc = M.tcOf(M.code)
 M.zhArt = M.code == 'cn'
-M.active = true -- tw pack: force dictionary replacement on
 -- (cn1221b) an APK built before 1080080006 knows only "zh" (its Java LanguageBootstrap.CODES): a "cn" written there
 -- reverts to the device language on the restart, so that APK keeps 简体中文 = zh (the plain original Chinese).
 -- No such class (iOS, the original APK + local Lua) = cn.
@@ -1932,6 +1931,20 @@ FIX.tabFit = {post = function(label, zh, out, tr)
     if W and W > label.fontSize * 2 and need(label, out) > W then whole(label, W) end
     return out
 end}
+FIX.duoRep = {post = function(label, zh, out, tr) -- (duo1226: its own span; a longer word shrinks instead of scrolling)
+    if type(tr) == 'string' and need(label, tr) > 100 then whole(label, 100); return tr end
+    return out
+end}
+-- (duo1226) the ribbon (50 px, two Chinese characters) grows rightwards to its words, its left edge kept
+FIX.zoneSelf = {post = function(label, zh, out, tr)
+    local sp = label.transform.parent:GetComponent(typeof(CS.UIWidget))
+    local w = need(label, out)
+    if sp == nil or w <= 46 then return out end
+    w = math.min(math.ceil(w), 84)
+    sp.pivot = CS.UIWidget.Pivot.Left; sp.width = w + 8
+    whole(label, w, CS.UIWidget.Pivot.Left, 4)
+    return out
+end}
 local FITW = {SoundGuild = 165, AutoSubscribe = 176, Label = 92} -- (Label: the 预约奖励 ribbon, turned 270)
 FIX.fitTo = {post = function(label, zh, out, tr)
     local W = FITW[label.name] or 165
@@ -3077,6 +3090,10 @@ function M.fixOf(label, zh)
         or (nm == 'Label' and pn == 'Sprite' and gn == 'PropObj' and t.parent.parent.parent ~= nil and t.parent.parent.parent.name == 'DetailPanel1') then f = FIX.fitTo -- (ui1205)
     elseif (nm == 'NormalLb' and pn == 'SlicedSprite' or nm == 'SelectLb' and pn == 'HighLight') and gn ~= nil and find(gn, '^Tab%d') and t.parent.parent ~= nil and t.parent.parent.parent ~= nil and t.parent.parent.parent.name == 'grid' then f = FIX.tabFit -- (ui1205)
     elseif nm == 'SoundGuild' and pn == 'LeftGroup' then f = FIX.fitTo -- (ui1205)
+    -- (duo1226) 忍术对战 双人模式: the result row's kill count "0秒", the friend row's 本区 ribbon, the 战报 window's only tab
+    elseif nm == 'NumLb' and pn == 'Text' and type(zh) == 'string' and find(zh, '^%d+秒$') then f = FIX.cdNum
+    elseif nm == 'ZoneSelfLbl' and pn == 'ZoneSelfSpr' then f = FIX.zoneSelf
+    elseif type(zh) == 'string' and find(zh, '^最近战报') and (nm == 'NormalLb' or nm == 'SelectLb' or find(nm, '^One')) then f = FIX.duoRep
     elseif nm == 'NoFriendTip' then f = FIX.noFriendTip
     elseif (nm == 'NameLbl1' or nm == 'NameLbl2') and underRecord(t) then f = FIX.recName
     elseif (nm == 'NormalLabel' and pn == 'NormalSprite' or nm == 'SelectedLabel' and pn == 'SelectedSprite') and find(gn, '^Tab')
@@ -5820,7 +5837,7 @@ do
         local gen = M.igen
         local function stale() return gen ~= M.igen end
         M.isyncing = true; M.isyncCode = code; M.imgAfter = after; M.imageStatus = 'manifest'
-        local base, dir = NARUTO_SERVER_URL .. imgPath .. code .. '/', root .. '/naruto-bundles'
+        local base, dir = 'https://jbdd0000-lgtm.github.io' .. imgPath .. code .. '/', root .. '/naruto-bundles' -- tw: image pack from our server
         local mpath, firstMark = dir .. '/manifest.json', root .. '/naruto-bundles-first.txt'
         local langMark = root .. '/naruto-bundles-lang.txt'
         local packLang = IO.File.Exists(langMark) and match(IO.File.ReadAllText(langMark), '%l+') or nil
@@ -6023,7 +6040,11 @@ do
                 local function checked()
                     if stale() then return end
                     -- máy chưa có dấu ngôn ngữ (bản trước 17/11) mà phải tải lại nhiều: gói đang dùng lệch, khởi động lại sau khi xong
-                    if not packLang and #queue >= 200 then pcall(IO.File.WriteAllText, firstMark, '1') end
+                    if not packLang and #queue >= 200 then
+                        pcall(IO.File.WriteAllText, firstMark, '1')
+                        -- pick1226b: the APK's first-launch picker now leaves an (almost) empty pack: show the progress screen
+                        if not IO.File.Exists(langMark) then pcall(IO.File.WriteAllText, langMark, 'none') end
+                    end
                     UE.Debug.Log('NarutoImages have ' .. (#list - #queue) .. ' get ' .. #queue .. ' old kept ' .. kept)
                     save()
                     run(queue)
@@ -12906,4 +12927,108 @@ pcall(function()
     end)
     hooks.msgTip = h
     T._ShowMsgTip_1x229 = h
+end)
+-- giftpick1226 (user 26/12: "mình không ghi được hãy chọn bao nhiêu vật phẩm được hả"): the choose list says 请选择您的物品 for every
+-- box. For the boxes of the opening gift codes (server content/gift1226/packs.json, the same ids) the title says what to choose and
+-- how many boxes the pack has ("5 chọn 3" = three boxes in one mail). No "box 1/3": the mail does not keep the order of the boxes.
+-- The window is reused, so every opening writes the title (the game's own for other boxes).
+pcall(function()
+    local View = CS.KH.CommonSelectablePropView
+    xlua.private_accessible(View)
+    local BOX = {[230013] = {'n', 3}, [230107] = {'n', 3}, [230159] = {'n', 3}, [230126] = {'f', 3}, [230226] = {'f', 3},
+        [230235] = {'f', 3}, [230011] = {'n', 2}, [230212] = {'n', 2}, [230158] = {'n', 1}, [230105] = {'n', 1}}
+    -- n = one ninja, f = one outfit, k = how many boxes the pack has
+    local TEXT = {vi = {n = 'Chọn 1 ninja', f = 'Chọn 1 trang phục', k = ' (gói có %d rương)'},
+        en = {n = 'Choose 1 ninja', f = 'Choose 1 outfit', k = ' (%d boxes in this pack)'},
+        id = {n = 'Pilih 1 ninja', f = 'Pilih 1 kostum', k = ' (paket berisi %d kotak)'},
+        ms = {n = 'Pilih 1 ninja', f = 'Pilih 1 kostum', k = ' (pakej ada %d kotak)'},
+        pt = {n = 'Escolha 1 ninja', f = 'Escolha 1 traje', k = ' (%d caixas no pacote)'},
+        th = {n = 'เลือกนินจา 1 ตัว', f = 'เลือกชุด 1 ชุด', k = ' (แพ็กนี้มี %d กล่อง)'},
+        ja = {n = '忍者を1名選択', f = '衣装を1着選択', k = '（全%d箱）'},
+        ko = {n = '닌자 1명 선택', f = '의상 1벌 선택', k = ' (상자 총 %d개)'},
+        zh = {n = '请选择1名忍者', f = '请选择1套时装', k = '（本礼包共%d个宝箱）'}}
+    local ZH = '请选择您的物品'
+    local function title(view)
+        local b = BOX[tonumber(view.m_PropID)]
+        local t = TEXT[M.tc] or TEXT.en
+        local text = b and t[b[1]] .. (b[2] > 1 and format(t.k, b[2]) or '') or translate(ZH) or ZH
+        local ls = view:GetComponentsInChildren(typeof(CS.UILabel), true)
+        for i = 0, ls.Length - 1 do
+            if ls[i].name == 'TitleLb' then ls[i].text = text; return end
+        end
+    end
+    local h
+    h = CS.ILRuntime.ILBridge(function(args)
+        local view = args[0]
+        View._OnOpenWindow_x = nil
+        local ok, e = pcall(function() view:OnOpenWindow() end)
+        View._OnOpenWindow_x = h
+        if not ok then error(e, 0) end
+        local ok2, e2 = pcall(title, view)
+        if not ok2 then warn('giftpick', e2) end
+    end)
+    hooks.giftPick = h
+    View._OnOpenWindow_x = h
+end)
+-- mailaward1226 (user 26/12: "chỉ có thư HOKAGE100 là thấy thôi", every other gift mail opened without its items): the game moves the
+-- item cells of a mail along while its row is scrolled, and choosing another mail puts the row back to its start but not the cells,
+-- so they stay outside the frame until the game restarts. After a scrolled row the cells go back to the first place as well.
+pcall(function()
+    local View = CS.UIMailMainView
+    local Wrap = CS.UIWrapContentEx
+    xlua.private_accessible(View)
+    xlua.private_accessible(Wrap)
+    xlua.private_accessible(CS.UIWrapContent)
+    local h
+    h = CS.ILRuntime.ILBridge(function(args)
+        local view, info = args[0], args[1]
+        local wrap = view.AwardWrapEx
+        local moved = wrap.leftTopIndex ~= 0
+        View._UpdateMailAward_1x231 = nil
+        local ok, e = pcall(function() view:UpdateMailAward(info) end)
+        View._UpdateMailAward_1x231 = h
+        if not ok then error(e, 0) end
+        if moved then
+            local ok2, e2 = pcall(function() wrap:SortBasedOnScrollMovement(); wrap:ResetChildPositions() end)
+            if not ok2 then warn('mailaward', e2) end
+        end
+    end)
+    hooks.mailAward = h
+    View._UpdateMailAward_1x231 = h
+end)
+-- mtimer1226 (testers 26/12: two players of one team saw 00:16 and 00:21): the matching page shows CurrentTime - startTime, and
+-- CurrentTime jumps when the 120 s heartbeat (or the emulator) corrects the clock. While the page is open its startTime
+-- follows the running time of the game instead, so the count goes on evenly and is the same on both phones.
+pcall(function()
+    local RM = CS.KH.RemoteModel
+    local realtime, floor = function() return UE.Time.realtimeSinceStartup end, math.floor
+    local open = {}
+    for _, name in ipairs({'UICommonMatchPage', 'UICommonMatchPageV2'}) do
+        local View = CS.KH[name]
+        xlua.private_accessible(View)
+        local h
+        h = CS.ILRuntime.ILBridge(function(args)
+            local view = args[0]
+            View._OnOpenWindow_x = nil
+            local ok, e = pcall(function() view:OnOpenWindow() end)
+            View._OnOpenWindow_x = h
+            if not ok then error(e, 0) end
+            open[name] = {view, realtime()}
+        end)
+        hooks['mtimer' .. name] = h
+        View._OnOpenWindow_x = h
+    end
+    local tick0 = M.tick
+    M.tick = function(...)
+        for name, o in pairs(open) do
+            local ok, alive = pcall(function()
+                if o[1]:Equals(nil) or not o[1].gameObject.activeInHierarchy then return realtime() - o[2] < 2 end
+                local want = RM.Instance.CurrentTime - floor(realtime() - o[2])
+                if o[1].startTime ~= want then o[1].startTime = want end
+                return true
+            end)
+            if not ok or not alive then open[name] = nil end
+        end
+        return tick0(...)
+    end
 end)
